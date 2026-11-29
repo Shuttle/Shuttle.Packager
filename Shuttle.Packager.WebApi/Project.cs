@@ -161,7 +161,22 @@ public class Project
 
     internal static async Task<bool> WriteVersionAsync(string path, string version, CancellationToken cancellationToken)
     {
-        var contents = await File.ReadAllTextAsync(path, cancellationToken);
+        string contents;
+        System.Text.Encoding encoding;
+
+        // The detected encoding is kept so that a byte order mark (BOM) present in the original file is preserved.
+        using (var reader = new StreamReader(path, detectEncodingFromByteOrderMarks: true))
+        {
+            contents = await reader.ReadToEndAsync(cancellationToken);
+            encoding = reader.CurrentEncoding;
+        }
+
+        var hasPreamble = (await File.ReadAllBytesAsync(path, cancellationToken)).AsSpan().StartsWith(encoding.GetPreamble());
+
+        if (!hasPreamble && encoding is System.Text.UTF8Encoding)
+        {
+            encoding = new System.Text.UTF8Encoding(false);
+        }
 
         var match = VersionExpression.Match(contents);
 
@@ -172,7 +187,7 @@ public class Project
 
         var updatedContents = string.Concat(contents.AsSpan(0, match.Index), $"<Version>{version}</Version>", contents.AsSpan(match.Index + match.Length));
 
-        await File.WriteAllTextAsync(path, updatedContents, cancellationToken);
+        await File.WriteAllTextAsync(path, updatedContents, encoding, cancellationToken);
 
         return true;
     }
