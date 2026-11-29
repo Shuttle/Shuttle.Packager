@@ -11,12 +11,12 @@ public class Project
         public string Version { get; init; } = Guard.AgainstEmpty(version);
     }
 
+    private const string DirectoryBuildPropsFileName = "Directory.Build.props";
+
+    private static readonly Regex VersionExpression = new("<Version>(?<version>[^<\\r\\n]*)</Version>", RegexOptions.Compiled);
+    private static readonly Regex PackageReferenceExpression = new("<PackageReference\\s+Include=\"(?<name>.*?)\"\\s+Version=\"(?<version>.*?)\".*?>", RegexOptions.Compiled);
 
     private string _solutionPath = string.Empty;
-    public List<PackageReference> PackageReferences { get; private set; } = [];
-
-    private readonly Regex _versionExpression = new("<Version>(?<version>.*?)</Version>");
-    private readonly Regex _packageReferenceExpression = new("<PackageReference\\s+Include=\"(?<name>.*?)\"\\s+Version=\"(?<version>.*?)\".*?>", RegexOptions.Compiled);
 
     public Project(string path)
     {
@@ -28,33 +28,93 @@ public class Project
         FilePath = Guard.AgainstEmpty(path);
         Folder = Path.GetDirectoryName(path) ?? string.Empty;
         Name = Path.GetFileNameWithoutExtension(path);
+        Id = StableId.For(path);
 
         Read();
     }
 
-    public string Folder { get; } 
+    public Guid Id { get; }
+    public string FilePath { get; }
+    public string Folder { get; }
+    public string Name { get; }
+    public string Version { get; private set; } = string.Empty;
+
+    /// <summary>
+    /// The file that declares the <c>&lt;Version&gt;</c> for this project: the project file itself or, when the project file
+    /// does not declare one, the nearest <c>Directory.Build.props</c> within the same repository that does.
+    /// </summary>
+    public string VersionFilePath { get; private set; } = string.Empty;
+
+    public Guid? PackageGroupId { get; private set; }
+    public List<PackageReference> PackageReferences { get; private set; } = [];
 
     private void Read()
     {
         var contents = File.ReadAllText(FilePath);
 
-        var match = _versionExpression.Match(contents);
+        var match = VersionExpression.Match(contents);
 
         if (match.Success)
         {
             Version = match.Groups["version"].Value;
+            VersionFilePath = FilePath;
+        }
+        else
+        {
+            ReadInheritedVersion();
         }
 
-        PackageReferences = _packageReferenceExpression
+        PackageReferences = PackageReferenceExpression
             .Matches(contents)
             .Select(m => new PackageReference(m.Groups["name"].Value, m.Groups["version"].Value))
             .ToList();
     }
 
-    public Guid Id { get; } = Guid.NewGuid();
-    public string FilePath { get; }
-    public string Name { get; private set; }
-    public string Version { get; set; } = string.Empty;
+    private void ReadInheritedVersion()
+    {
+        var folder = Folder;
+
+        while (!string.IsNullOrEmpty(folder))
+        {
+            var propsPath = Path.Combine(folder, DirectoryBuildPropsFileName);
+
+            if (File.Exists(propsPath))
+            {
+                var match = VersionExpression.Match(File.ReadAllText(propsPath));
+
+                if (match.Success)
+                {
+                    Version = match.Groups["version"].Value;
+                    VersionFilePath = propsPath;
+                    return;
+                }
+            }
+
+            if (IsRepositoryRoot(folder))
+            {
+                return;
+            }
+
+            folder = Path.GetDirectoryName(folder);
+        }
+    }
+
+    internal static bool IsRepositoryRoot(string folder)
+    {
+        var git = Path.Combine(folder, ".git");
+
+        return Directory.Exists(git) || File.Exists(git);
+    }
+
+    public void AssignPackageGroup(Guid packageGroupId)
+    {
+        PackageGroupId = packageGroupId;
+    }
+
+    public bool References(Project project)
+    {
+        return PackageReferences.Any(item => item.Name.Equals(project.Name, StringComparison.OrdinalIgnoreCase));
+    }
 
     public string GetSolutionPath()
     {
@@ -67,21 +127,7 @@ public class Project
                 return string.Empty;
             }
 
-            var files = Directory.GetFiles(path, "*.slnx");
-
-            if (files.Any())
-            {
-                _solutionPath = files[0];
-                break;
-            }
-
-            files = Directory.GetFiles(path, "*.sln");
-
-            if (files.Any())
-            {
-                _solutionPath = files[0];
-                break;
-            }
+            _solutionPath = FindSolution(path);
 
             path = Path.GetDirectoryName(path);
         }
@@ -89,22 +135,51 @@ public class Project
         return _solutionPath;
     }
 
-    public async Task<bool> SetVersionAsync(string version)
+    internal static string FindSolution(string folder)
     {
-        var contents = await File.ReadAllTextAsync(FilePath);
+        return Directory.GetFiles(folder, "*.slnx").FirstOrDefault() ?? Directory.GetFiles(folder, "*.sln").FirstOrDefault() ?? string.Empty;
+    }
 
-        var match = _versionExpression.Match(contents);
+    public async Task<bool> SetVersionAsync(string version, CancellationToken cancellationToken = default)
+    {
+        Guard.AgainstEmpty(version);
+
+        if (string.IsNullOrEmpty(VersionFilePath))
+        {
+            return false;
+        }
+
+        if (!await WriteVersionAsync(VersionFilePath, version, cancellationToken))
+        {
+            return false;
+        }
+
+        Version = version;
+
+        return true;
+    }
+
+    internal static async Task<bool> WriteVersionAsync(string path, string version, CancellationToken cancellationToken)
+    {
+        var contents = await File.ReadAllTextAsync(path, cancellationToken);
+
+        var match = VersionExpression.Match(contents);
 
         if (!match.Success)
         {
             return false;
         }
 
-        var updatedContents = contents.Replace(match.Value, $"<Version>{version}</Version>");
-        await File.WriteAllTextAsync(FilePath, updatedContents);
-        Version = version;
+        var updatedContents = string.Concat(contents.AsSpan(0, match.Index), $"<Version>{version}</Version>", contents.AsSpan(match.Index + match.Length));
+
+        await File.WriteAllTextAsync(path, updatedContents, cancellationToken);
 
         return true;
+    }
+
+    internal void ApplyVersion(string version)
+    {
+        Version = version;
     }
 
     public string GetPackageFilePath(string configuration)

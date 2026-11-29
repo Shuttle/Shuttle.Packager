@@ -93,6 +93,29 @@ export type Project = {
   status: string;
   latestVersion?: string;
   showPackageReferences?: boolean;
+  kind: "project" | "group";
+  packageGroupId?: string;
+  versions?: string[];
+  members?: PackageGroupMember[];
+};
+
+export type PackageGroupMember = {
+  id: string;
+  name: string;
+  version: string;
+  folder: string;
+  tier: number;
+  packageReferences: PackageReference[];
+};
+
+export type PackageGroup = {
+  id: string;
+  name: string;
+  folder: string;
+  versioningMode: string;
+  version: string;
+  versions: string[];
+  projects: PackageGroupMember[];
 };
 
 export type ServerConfiguration = {

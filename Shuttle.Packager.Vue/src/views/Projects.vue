@@ -108,20 +108,30 @@
             <v-btn v-if="item.selectable" :icon="mdiHexadecimal" size="x-small" @click="getLatestVersion(item)"
               :disabled="item.busy"></v-btn>
             <v-btn :icon="mdiApplicationOutline" size="x-small" @click="open(item)"></v-btn>
-            <v-btn :icon="mdiOpenInNew" size="x-small" :href="`https://www.nuget.org/packages/${item.name}`"
-              target="_blank"></v-btn>
-            <v-btn :icon="mdiLink" size="x-small" @click="packageReferenceFilter = item.name"
+            <v-btn v-if="item.kind === 'project'" :icon="mdiOpenInNew" size="x-small"
+              :href="`https://www.nuget.org/packages/${item.name}`" target="_blank"></v-btn>
+            <v-btn v-if="item.kind === 'project'" :icon="mdiLink" size="x-small"
+              @click="packageReferenceFilter = item.name"
               v-tooltip="t('filter-by-value', { value: item.name })"></v-btn>
           </div>
         </v-speed-dial>
       </template>
       <template v-slot:item.name="{ item }">
         <div class="flex flex-col my-2">
-          <div class="flex flex-row gap-2">
+          <div class="flex flex-row items-center gap-2">
             <div>{{ item.name }}</div>
-            <v-icon :icon="getIcon(item)" @click.stop="togglePackageReferences(item)" class="text-neutral-500" />
+            <v-chip v-if="item.kind === 'group'" :prepend-icon="mdiLockOutline" size="x-small" color="primary"
+              variant="tonal" v-tooltip="t('lock-step-hint')">{{ t("lock-step") }}</v-chip>
+            <v-icon :icon="getIcon(item)" @click.stop="togglePackageReferences(item)" class="text-neutral-500"
+              v-tooltip="item.kind === 'group' ? t('packages') : t('package-references')" />
           </div>
-          <div v-if="item.showPackageReferences" class="flex flex-col gap-2 mt-2">
+          <div v-if="item.showPackageReferences && item.kind === 'group'" class="flex flex-col gap-2 mt-2">
+            <v-chip v-for="member in item.members" :key="member.id" density="compact" class="text-xs text-neutral-500"
+              :prepend-icon="mdiPackageVariantClosed" @click.stop
+              v-tooltip="t('release-tier', { tier: member.tier })">{{ `${member.tier} · ${member.name}@${member.version}`
+              }}</v-chip>
+          </div>
+          <div v-if="item.showPackageReferences && item.kind === 'project'" class="flex flex-col gap-2 mt-2">
             <v-chip v-for="packageReference in item.packageReferences" :key="packageReference.name" density="compact"
               class="text-xs text-neutral-500" @click.stop="packageReferenceFilter = packageReference.name"
               v-tooltip="t('filter-by-value', { value: packageReference.name })">{{
@@ -146,6 +156,8 @@
           <v-btn :icon="mdiCheckCircleOutline" size="x-small" @click.stop="setVersion(item)"></v-btn>
           <v-btn :icon="mdiCloseCircleOutline" size="x-small" @click.stop="cancelVersion(item)"></v-btn>
         </form>
+        <span v-else-if="item.kind === 'group' && !item.version" class="cursor-pointer text-orange-400"
+          @click.stop="openVersion(item)" v-tooltip="t('mixed-versions')">{{ (item.versions ?? []).join(" | ") }}</span>
         <span v-else class="cursor-pointer" @click.stop="openVersion(item)">{{ item.version }}</span>
       </template>
       <template v-slot:no-data>
@@ -187,18 +199,20 @@ import {
   mdiInfinity,
   mdiLink,
   mdiLinkOff,
+  mdiLockOutline,
   mdiMagnify,
   mdiNotEqualVariant,
   mdiNumeric,
   mdiNumericOff,
   mdiOpenInNew,
+  mdiPackageVariantClosed,
   mdiPlay,
   mdiPlayBoxOutline,
   mdiRefresh,
   mdiTextSearch,
   mdiUploadBoxOutline
 } from '@mdi/js';
-import type { PackageOptions, PackageResult, PackageSource, PackageVersion, Project } from '@/packager';
+import type { PackageGroup, PackageOptions, PackageResult, PackageSource, PackageVersion, Project } from '@/packager';
 import { computed, nextTick, onMounted, ref, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 
@@ -334,19 +348,31 @@ const filteredProjects = computed(() => {
   const packageReferenceMatch = (packageReferenceFilter.value ?? '').toLowerCase();
 
   let result = projects.value.filter(project =>
-    (projectType.value === "versioned" && !!project.version) ||
-    (projectType.value === "unversioned" && !project.version) ||
+    (projectType.value === "versioned" && isVersioned(project)) ||
+    (projectType.value === "unversioned" && !isVersioned(project)) ||
     (projectType.value === "all")
   );
 
   if (packageReferenceMatch) {
-    result = result.filter(project => (project.packageReferences ?? []).some(reference => reference.name.toLowerCase().includes(packageReferenceMatch)))
+    result = result.filter(project => getPackageReferences(project).some(reference => reference.name.toLowerCase().includes(packageReferenceMatch)))
 
     result.forEach(project => project.showPackageReferences = true);
   }
 
   return result;
 })
+
+const isVersioned = (project: Project) =>
+  !!project.version || (project.versions ?? []).length > 0;
+
+const getPackageReferences = (project: Project) =>
+  project.kind === "group"
+    ? (project.members ?? []).flatMap(member => member.packageReferences ?? [])
+    : project.packageReferences ?? [];
+
+// lock-step package groups are served by their own endpoints
+const getResourcePath = (project: Project) =>
+  `${project.kind === "group" ? "package-groups" : "projects"}/${project.id}`;
 
 const matchesSearch = (project: Project, match: string) =>
   headers
@@ -395,7 +421,7 @@ const expand = (id: string) => {
 }
 
 const toggleExpanded = (_: Event, { item }: { item: Project }) => {
-  if (!item.version || !item.log) {
+  if (!isVersioned(item) || !item.log) {
     collapse(item.id)
     return;
   }
@@ -442,7 +468,7 @@ const getLatestVersion = (project?: Project) => {
 
       collapse(item.id)
 
-      const result = await api.get<PackageVersion>(`projects/${item.id}/package-version`, {
+      const result = await api.get<PackageVersion>(`${getResourcePath(item)}/package-version`, {
         params: { packageSourceName: packageOptions.value.packageSourceName }
       })
 
@@ -464,7 +490,7 @@ const execute = async (command: string, project?: Project) => {
 
       collapse(item.id)
 
-      const result = await api.patch<PackageResult>(`projects/${item.id}/${command}`, packageOptions.value)
+      const result = await api.patch<PackageResult>(`${getResourcePath(item)}/${command}`, packageOptions.value)
 
       item.log = result.data.log;
 
@@ -482,21 +508,26 @@ const execute = async (command: string, project?: Project) => {
 }
 
 const open = async (project: Project) => {
-  await api.patch(`projects/${project.id}/open`)
+  await api.patch(`${getResourcePath(project)}/open`)
 }
 
 const setVersion = async (project: Project) => {
-  await api.patch(`projects/${project.id}/property`, {
+  await api.patch(`${getResourcePath(project)}/property`, {
     name: "version",
     value: project.vnext
   })
 
   project.version = project.vnext;
   project.editingVersion = false;
+
+  if (project.kind === "group") {
+    project.versions = [project.vnext];
+    (project.members ?? []).forEach(member => member.version = project.vnext);
+  }
 }
 
 const openVersion = (project: Project) => {
-  project.vnext = project.version;
+  project.vnext = project.version || (project.versions ?? []).slice(-1)[0] || '';
   project.editingVersion = true;
 }
 
@@ -514,12 +545,35 @@ const refresh = async () => {
   busy.value = true;
 
   try {
-    const response = await api.get("/projects");
+    const [projectResponse, packageGroupResponse] = await Promise.all([
+      api.get<Project[]>("/projects"),
+      api.get<PackageGroup[]>("/package-groups")
+    ]);
 
-    projects.value = response.data.map((item: Project) => {
-      item.selectable = !!item.version
-      return item;
-    })
+    // projects that belong to a lock-step package group are represented by the group's row
+    const individual = projectResponse.data
+      .filter(item => !item.packageGroupId)
+      .map(item => ({ ...item, kind: "project" as const, selectable: !!item.version }));
+
+    const groups = packageGroupResponse.data.map((group): Project => ({
+      id: group.id,
+      name: group.name,
+      filePath: group.folder,
+      folder: group.folder,
+      version: group.version,
+      versions: group.versions,
+      members: group.projects,
+      packageReferences: [],
+      kind: "group",
+      selectable: true,
+      vnext: '',
+      editingVersion: false,
+      busy: false,
+      log: '',
+      status: ''
+    }));
+
+    projects.value = [...groups, ...individual];
   }
   finally {
     busy.value = false;

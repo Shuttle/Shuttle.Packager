@@ -27,6 +27,10 @@ services
     .AddSingleton<IValidateOptions<PackagerOptions>, PackagerOptionsValidator>()
     .AddSingleton<IProjectRepository, InMemoryProjectRepository>()
     .AddSingleton<IPackageVersionService, PackageVersionService>()
+    .AddSingleton<IPackageGroupRepository, InMemoryPackageGroupRepository>()
+    .AddSingleton<IPackageGroupLocator, PackageGroupLocator>()
+    .AddSingleton<ICommandRunner, CommandRunner>()
+    .AddSingleton<IPackagingService, PackagingService>()
     .AddEndpointsApiExplorer()
     .AddOpenApi(options =>
     {
@@ -64,6 +68,7 @@ app.MapScalarApiReference(options =>
 
 app
     .MapPackageSourceEndpoints()
-    .MapProjectEndpoints();
+    .MapProjectEndpoints()
+    .MapPackageGroupEndpoints();
 
 app.Run();

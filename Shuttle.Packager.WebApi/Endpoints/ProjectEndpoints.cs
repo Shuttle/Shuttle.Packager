@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
 using NuGet.Common;
@@ -11,48 +10,13 @@ namespace Shuttle.Packager.WebApi.Endpoints;
 
 public static class ProjectEndpoints
 {
-    private static async Task<(string Log, bool Failed)> ExecuteAsync(string arguments)
+    internal static ProjectModel.PackageReference Map(Project.PackageReference item)
     {
-        using var process = new Process
+        return new()
         {
-            StartInfo = new()
-            {
-                Arguments = arguments,
-                FileName = "dotnet",
-                CreateNoWindow = true,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false
-            },
-            EnableRaisingEvents = true
+            Name = item.Name,
+            Version = item.Version
         };
-
-        var log = new StringBuilder();
-
-        void Append(string? data)
-        {
-            if (data == null)
-            {
-                return;
-            }
-
-            lock (log)
-            {
-                log.AppendLine(data);
-            }
-        }
-
-        process.OutputDataReceived += (_, args) => Append(args.Data);
-        process.ErrorDataReceived += (_, args) => Append(args.Data);
-
-        process.Start();
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
-
-        await process.WaitForExitAsync();
-
-        return (log.ToString(), process.ExitCode != 0);
     }
 
     private static ProjectModel Map(Project project)
@@ -64,111 +28,72 @@ public static class ProjectEndpoints
             FilePath = project.FilePath,
             Folder = project.Folder,
             Version = project.Version,
-            PackageReferences = project.PackageReferences
-                .Select(item => new ProjectModel.PackageReference
-                {
-                    Name = item.Name, Version = item.Version
-                })
-                .ToList()
+            PackageGroupId = project.PackageGroupId,
+            PackageReferences = project.PackageReferences.Select(Map).ToList()
         };
+    }
+
+    internal static IResult Result(CommandResult result)
+    {
+        return Results.Ok(new
+        {
+            result.Log,
+            result.Failed
+        });
     }
 
     public static WebApplication MapProjectEndpoints(this WebApplication app)
     {
         app.MapGet("/projects", async (IProjectRepository repository) => (await repository.GetAsync()).Select(Map));
 
-        app.MapPatch("/projects/load", async (IOptions<PackagerOptions> options, IProjectRepository repository) =>
+        app.MapPatch("/projects/load", async (IOptions<PackagerOptions> options, IProjectRepository projectRepository, IPackageGroupRepository packageGroupRepository, IPackageGroupLocator packageGroupLocator, CancellationToken cancellationToken) =>
         {
             var baseFolder = options.Value.BaseFolder;
             var folderIgnoreExpression = options.Value.FolderIgnoreExpression;
 
             var projects = Directory.EnumerateFiles(baseFolder, "*.csproj", SearchOption.AllDirectories)
                 .Where(file => !Regex.IsMatch(Path.GetDirectoryName(file)!, folderIgnoreExpression, RegexOptions.IgnoreCase))
-                .Select(file => new Project(file));
+                .Select(file => new Project(file))
+                .ToList();
 
-            await repository.SaveAsync(projects);
+            IEnumerable<PackageGroup> packageGroups;
+
+            try
+            {
+                packageGroups = await packageGroupLocator.LocateAsync(projects, cancellationToken);
+            }
+            catch (ApplicationException ex)
+            {
+                return Results.Problem(detail: ex.Message, title: "Could not determine the package groups.", statusCode: 500);
+            }
+
+            await projectRepository.SaveAsync(projects);
+            await packageGroupRepository.SaveAsync(packageGroups, cancellationToken);
 
             return Results.Ok("Projects refreshed and saved successfully.");
         });
 
-        app.MapPatch("/projects/{id:guid}/build", async (IProjectRepository repository, Guid id, PackageOptionsModel model) =>
+        app.MapPatch("/projects/{id:guid}/build", async (IProjectRepository repository, IPackagingService packagingService, Guid id, PackageOptionsModel model, CancellationToken cancellationToken) =>
         {
-            var project = await repository.GetAsync(id);
-
-            var (log, failed) = await ExecuteAsync($"build {project.FilePath} --configuration {model.Configuration}");
-
-            return Results.Ok(new
-            {
-                Log = log,
-                Failed = failed
-            });
+            return Result(await packagingService.BuildAsync(await repository.GetAsync(id), model.Configuration, cancellationToken));
         });
 
-        app.MapPatch("/projects/{id:guid}/pack", async (IProjectRepository repository, Guid id, PackageOptionsModel model) =>
+        app.MapPatch("/projects/{id:guid}/pack", async (IProjectRepository repository, IPackagingService packagingService, Guid id, PackageOptionsModel model, CancellationToken cancellationToken) =>
         {
-            var project = await repository.GetAsync(id);
-
-            var (log, failed) = await ExecuteAsync($"pack {project.FilePath} --configuration {model.Configuration}");
-
-            return Results.Ok(new
-            {
-                Log = log,
-                Failed = failed
-            });
+            return Result(await packagingService.PackAsync(await repository.GetAsync(id), model.Configuration, cancellationToken));
         });
 
-        app.MapPatch("/projects/{id:guid}/push", async (IOptions<PackagerOptions> options, IProjectRepository repository, Guid id, PackageOptionsModel model) =>
+        app.MapPatch("/projects/{id:guid}/push", async (IOptions<PackagerOptions> options, IProjectRepository repository, IPackagingService packagingService, Guid id, PackageOptionsModel model, CancellationToken cancellationToken) =>
         {
-            var packageSourceName = string.Empty;
-            var packageSourceKey = string.Empty;
-
-            if (!string.IsNullOrWhiteSpace(model.PackageSourceName))
+            if (!options.Value.TryGetPackageSource(model.PackageSourceName, out var packageSource))
             {
-                var packageSource = options.Value.PackageSources.FirstOrDefault(item => item.Name.Equals(model.PackageSourceName));
-
-                if (packageSource == null)
-                {
-                    return Results.BadRequest($"Unknown package source name '{model.PackageSourceName}'.");
-                }
-
-                packageSourceName = packageSource.Name;
-                packageSourceKey = packageSource.Key;
+                return Results.BadRequest($"Unknown package source name '{model.PackageSourceName}'.");
             }
 
-            var project = await repository.GetAsync(id);
-            var (packLog, packFailed) = await ExecuteAsync($"pack {project.FilePath}");
-
-            if (packFailed)
-            {
-                return Results.Ok(new
-                {
-                    Log = packLog,
-                    Failed = packFailed
-                });
-            }
-
-            var command = $"nuget push {project.GetPackageFilePath("Release")}";
-
-            if (!string.IsNullOrWhiteSpace(packageSourceName))
-            {
-                command += $" -s {packageSourceName}";
-            }
-
-            if (!string.IsNullOrWhiteSpace(packageSourceKey))
-            {
-                command += $" -k {packageSourceKey}";
-            }
-
-            var (nugetLog, nugetFailed) = await ExecuteAsync(command);
-
-            return Results.Ok(new
-            {
-                Log = packLog + "\n" + nugetLog,
-                Failed = nugetFailed
-            });
+            return Result(await packagingService.PushAsync(await repository.GetAsync(id), packageSource, cancellationToken));
         });
 
-        app.MapPatch("/projects/{id:guid}/property", async (IProjectRepository repository, Guid id, PropertyPatchModel model) =>
+        app.MapPatch("/projects/{id:guid}/property", async (IProjectRepository repository, Guid id, PropertyPatchModel model, CancellationToken cancellationToken) =>
         {
             var project = await repository.GetAsync(id);
 
@@ -176,7 +101,7 @@ public static class ProjectEndpoints
             {
                 case "VERSION":
                 {
-                    if (await project.SetVersionAsync(model.Value))
+                    if (!string.IsNullOrWhiteSpace(model.Value) && await project.SetVersionAsync(model.Value, cancellationToken))
                     {
                         return Results.Ok();
                     }
@@ -192,37 +117,14 @@ public static class ProjectEndpoints
         {
             var project = await repository.GetAsync(id);
 
-            if (string.IsNullOrEmpty(project.GetSolutionPath()))
-            {
-                return Results.Problem(new()
-                {
-                    Detail = $"Cannot find a solution path for project '{project.Name}'."
-                });
-            }
-
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = options.Value.VisualStudioPath,
-                Arguments = project.GetSolutionPath()
-            };
-
-            Process.Start(startInfo);
-
-            return Results.Ok();
+            return Open(options.Value, project.GetSolutionPath(), project.Name);
         });
 
         app.MapGet("/projects/{id:guid}/package-version", async (IOptions<PackagerOptions> options, IProjectRepository repository, IPackageVersionService packageVersionService, Guid id, string? packageSourceName, CancellationToken cancellationToken) =>
         {
-            PackageSourceOptions? packageSourceOptions = null;
-
-            if (!string.IsNullOrWhiteSpace(packageSourceName))
+            if (!options.Value.TryGetPackageSource(packageSourceName, out var packageSourceOptions))
             {
-                packageSourceOptions = options.Value.PackageSources.FirstOrDefault(item => item.Name.Equals(packageSourceName, StringComparison.OrdinalIgnoreCase));
-
-                if (packageSourceOptions == null)
-                {
-                    return Results.BadRequest($"Unknown package source name '{packageSourceName}'.");
-                }
+                return Results.BadRequest($"Unknown package source name '{packageSourceName}'.");
             }
 
             var project = await repository.GetAsync(id);
@@ -253,5 +155,24 @@ public static class ProjectEndpoints
         });
 
         return app;
+    }
+
+    internal static IResult Open(PackagerOptions options, string solutionPath, string name)
+    {
+        if (string.IsNullOrEmpty(solutionPath))
+        {
+            return Results.Problem(new()
+            {
+                Detail = $"Cannot find a solution path for '{name}'."
+            });
+        }
+
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = options.VisualStudioPath,
+            Arguments = $"\"{solutionPath}\""
+        });
+
+        return Results.Ok();
     }
 }
