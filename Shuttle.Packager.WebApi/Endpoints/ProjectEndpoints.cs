@@ -19,7 +19,7 @@ public static class ProjectEndpoints
         };
     }
 
-    private static ProjectModel Map(Project project)
+    private static ProjectModel Map(Project project, ISet<string> sharedVersionFilePaths)
     {
         return new()
         {
@@ -28,7 +28,9 @@ public static class ProjectEndpoints
             FilePath = project.FilePath,
             Folder = project.Folder,
             Version = project.Version,
+            VersionFilePath = project.VersionFilePath,
             PackageGroupId = project.PackageGroupId,
+            SharesVersionFile = sharedVersionFilePaths.Contains(project.VersionFilePath),
             PackageReferences = project.PackageReferences.Select(Map).ToList()
         };
     }
@@ -44,7 +46,20 @@ public static class ProjectEndpoints
 
     public static WebApplication MapProjectEndpoints(this WebApplication app)
     {
-        app.MapGet("/projects", async (IProjectRepository repository) => (await repository.GetAsync()).Select(Map));
+        app.MapGet("/projects", async (IProjectRepository repository) =>
+        {
+            var projects = (await repository.GetAsync()).ToList();
+
+            // a version file (e.g. `Directory.Build.props`) declaring the version of more than one project cannot be changed for a single project
+            var sharedVersionFilePaths = projects
+                .Where(project => !string.IsNullOrEmpty(project.VersionFilePath))
+                .GroupBy(project => project.VersionFilePath, StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Count() > 1)
+                .Select(group => group.Key)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            return projects.Select(project => Map(project, sharedVersionFilePaths));
+        });
 
         app.MapPatch("/projects/load", async (IOptions<PackagerOptions> options, IProjectRepository projectRepository, IPackageGroupRepository packageGroupRepository, IPackageGroupLocator packageGroupLocator, CancellationToken cancellationToken) =>
         {

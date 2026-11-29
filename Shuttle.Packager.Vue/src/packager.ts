@@ -95,6 +95,9 @@ export type Project = {
   showPackageReferences?: boolean;
   kind: "project" | "group";
   packageGroupId?: string;
+  packageGroupName?: string;
+  sharesVersionFile?: boolean;
+  versionFilePath?: string;
   versions?: string[];
   members?: PackageGroupMember[];
 };

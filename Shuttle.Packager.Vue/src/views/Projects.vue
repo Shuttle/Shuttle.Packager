@@ -121,7 +121,12 @@
           <div class="flex flex-row items-center gap-2">
             <div>{{ item.name }}</div>
             <v-chip v-if="item.kind === 'group'" :prepend-icon="mdiLockOutline" size="x-small" color="primary"
-              variant="tonal" v-tooltip="t('lock-step-hint')">{{ t("lock-step") }}</v-chip>
+              variant="tonal" @click.stop="toggleIndividual(item.id)"
+              v-tooltip="`${t('lock-step-hint')}. ${t('lock-step-switch-hint')}`">{{ t("lock-step") }}</v-chip>
+            <v-chip v-if="item.kind === 'project' && !!item.packageGroupId" :prepend-icon="mdiLockOpenVariantOutline"
+              size="x-small" color="warning" variant="tonal" @click.stop="toggleIndividual(item.packageGroupId)"
+              v-tooltip="t('lock-step-individual-hint', { name: item.packageGroupName })">{{ t("lock-step-individual")
+              }}</v-chip>
             <v-icon :icon="getIcon(item)" @click.stop="togglePackageReferences(item)" class="text-neutral-500"
               v-tooltip="item.kind === 'group' ? t('packages') : t('package-references')" />
           </div>
@@ -158,6 +163,9 @@
         </form>
         <span v-else-if="item.kind === 'group' && !item.version" class="cursor-pointer text-orange-400"
           @click.stop="openVersion(item)" v-tooltip="t('mixed-versions')">{{ (item.versions ?? []).join(" | ") }}</span>
+        <span v-else-if="item.kind === 'project' && !!item.packageGroupId && item.sharesVersionFile"
+          class="text-medium-emphasis" v-tooltip="t('shared-version-file', { path: item.versionFilePath })">{{
+            item.version }}</span>
         <span v-else class="cursor-pointer" @click.stop="openVersion(item)">{{ item.version }}</span>
       </template>
       <template v-slot:no-data>
@@ -199,6 +207,7 @@ import {
   mdiInfinity,
   mdiLink,
   mdiLinkOff,
+  mdiLockOpenVariantOutline,
   mdiLockOutline,
   mdiMagnify,
   mdiNotEqualVariant,
@@ -235,6 +244,48 @@ const selected: Ref<string[]> = ref([]);
 const packageOptions: Ref<PackageOptions> = ref({
   configuration: "Debug"
 })
+
+// lock-step package groups that are temporarily shown (and released) as individually versioned packages
+const individualStorageKey = "packager:individual-package-groups";
+
+const readIndividualGroupIds = (): string[] => {
+  try {
+    const value = JSON.parse(localStorage.getItem(individualStorageKey) ?? "[]");
+
+    return Array.isArray(value) ? value.filter(item => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+const individualGroupIds: Ref<string[]> = ref(readIndividualGroupIds());
+
+const isIndividual = (packageGroupId?: string) =>
+  !!packageGroupId && individualGroupIds.value.includes(packageGroupId);
+
+const toggleIndividual = (packageGroupId?: string) => {
+  if (!packageGroupId) {
+    return;
+  }
+
+  individualGroupIds.value = isIndividual(packageGroupId)
+    ? individualGroupIds.value.filter(id => id !== packageGroupId)
+    : [...individualGroupIds.value, packageGroupId];
+
+  localStorage.setItem(individualStorageKey, JSON.stringify(individualGroupIds.value));
+
+  // rows that are no longer shown must not stay selected
+  const visibleIds = new Set(visibleProjects.value.map(project => project.id));
+
+  selected.value = selected.value.filter(id => visibleIds.has(id));
+}
+
+// a lock-step group is shown either as its single group row or, when switched to individual, as its member packages
+const visibleProjects = computed(() =>
+  projects.value.filter(project =>
+    project.kind === "group"
+      ? !isIndividual(project.id)
+      : !project.packageGroupId || isIndividual(project.packageGroupId)));
 
 const headers: any[] = [
   {
@@ -347,7 +398,7 @@ const clearFilters = () => {
 const filteredProjects = computed(() => {
   const packageReferenceMatch = (packageReferenceFilter.value ?? '').toLowerCase();
 
-  let result = projects.value.filter(project =>
+  let result = visibleProjects.value.filter(project =>
     (projectType.value === "versioned" && isVersioned(project)) ||
     (projectType.value === "unversioned" && !isVersioned(project)) ||
     (projectType.value === "all")
@@ -523,6 +574,22 @@ const setVersion = async (project: Project) => {
   if (project.kind === "group") {
     project.versions = [project.vnext];
     (project.members ?? []).forEach(member => member.version = project.vnext);
+
+    projects.value
+      .filter(item => item.kind === "project" && item.packageGroupId === project.id)
+      .forEach(item => item.version = project.vnext);
+  } else if (project.packageGroupId) {
+    // an individual release of a lock-step member leaves the group with mixed versions until the next group version is set
+    const group = projects.value.find(item => item.kind === "group" && item.id === project.packageGroupId);
+
+    if (group) {
+      (group.members ?? []).filter(member => member.id === project.id).forEach(member => member.version = project.vnext);
+
+      const versions = [...new Set((group.members ?? []).map(member => member.version))].sort();
+
+      group.versions = versions;
+      group.version = versions.length === 1 ? versions[0]! : '';
+    }
   }
 }
 
@@ -550,10 +617,16 @@ const refresh = async () => {
       api.get<PackageGroup[]>("/package-groups")
     ]);
 
-    // projects that belong to a lock-step package group are represented by the group's row
+    const groupNames = new Map(packageGroupResponse.data.map(group => [group.id, group.name]));
+
+    // projects that belong to a lock-step package group are represented by the group's row unless the group is switched to individual
     const individual = projectResponse.data
-      .filter(item => !item.packageGroupId)
-      .map(item => ({ ...item, kind: "project" as const, selectable: !!item.version }));
+      .map(item => ({
+        ...item,
+        kind: "project" as const,
+        selectable: !!item.version,
+        packageGroupName: item.packageGroupId ? groupNames.get(item.packageGroupId) : undefined
+      }));
 
     const groups = packageGroupResponse.data.map((group): Project => ({
       id: group.id,

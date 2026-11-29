@@ -61,6 +61,12 @@ containing `.git`). In `LockStep` mode:
 - Pack and push process the members in **release tiers**: a package that references (via `PackageReference`) another member
   is placed in a later tier, so dependencies are pushed first. Processing stops at the first failure; pushes use
   `--skip-duplicate` so a partially completed release can be re-run.
+- Clicking the `lock-step` chip switches the group to **individual** on the front-end, e.g. to release a fix to a single,
+  non-core package (a transport) without bumping the whole group. The member packages are then listed individually (each
+  with an `individual` chip; clicking it switches back) and can be versioned, packed and pushed on their own. The choice is
+  remembered in the browser only; `packager.json` is not changed. A member whose `<Version>` is declared in a file shared
+  with other packages (e.g. a common `Directory.Build.props`) cannot be versioned individually. Once a member's version
+  differs, the group shows mixed versions and refuses a group push until the next group version is set.
 
 When a project does not declare `<Version>` itself, the version is read from (and written to) the nearest
 `Directory.Build.props` up to the repository root that does.
