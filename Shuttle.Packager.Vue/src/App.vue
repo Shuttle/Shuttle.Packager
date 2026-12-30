@@ -1,6 +1,6 @@
 <template>
   <v-app>
-    <v-layout>
+    <v-layout class="overflow-clip">
       <div v-if="alertStore.alerts.length"
         class="absolute top-0 left-0 right-0 bottom-0 z-5000 flex flex-col items-center bg-black/25 w-full"
         @click="clearAlerts">

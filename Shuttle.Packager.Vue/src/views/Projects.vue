@@ -1,5 +1,5 @@
 <template>
-  <v-card flat>
+  <v-card flat class="overflow-visible">
     <v-card-title class="s-card-title">
       <s-title :title="$t('projects')" />
     </v-card-title>
@@ -74,119 +74,149 @@
       <span class="text-medium-emphasis text-sm">{{ resultCount }}</span>
     </div>
     <v-divider></v-divider>
-    <v-data-table :items="displayedItems" :headers="headers" v-model:expanded="expanded" @click:row="toggleExpanded"
-      :mobile="null" density="default" mobile-breakpoint="md" :loading="busy" v-model="selected" show-select
-      item-selectable="selectable" item-value="id" show-expand>
-      <template v-slot:item.data-table-expand="{ internalItem, isExpanded, toggleExpand }">
-        <v-btn v-if="!!internalItem.raw.log" :append-icon="isExpanded(internalItem) ? mdiChevronUp : mdiChevronDown"
-          :text="isExpanded(internalItem) ? t('close') : t('show-log')" class="text-none"
-          :class="internalItem.raw.status === 'failed' ? 'text-orange-400' : ''"
-          :prepend-icon="internalItem.raw.status === 'failed' ? mdiAlert : undefined" size="small" slim
-          @click.stop="toggleExpand(internalItem)"></v-btn>
-      </template>
-      <template v-slot:header.action="">
-        <div class="s-strip my-2">
-          <v-btn :icon="mdiPlay" size="x-small" @click="build()"></v-btn>
-          <v-btn :icon="mdiPlayBoxOutline" size="x-small" @click="pack()"></v-btn>
-          <v-btn v-if="allowPush" :icon="mdiUploadBoxOutline" size="x-small" @click="push()"></v-btn>
-          <v-btn :icon="mdiHexadecimal" size="x-small" @click="getLatestVersion()"></v-btn>
-        </div>
-      </template>
-      <template v-slot:item.action="{ item }">
-        <v-speed-dial location="right center" transition="fade-transition" class="s-strip" open-on-hover>
-          <template v-slot:activator="{ props: activatorProps }">
-            <v-btn v-bind="activatorProps" :icon="mdiDotsHorizontalCircleOutline"></v-btn>
-          </template>
-
-          <div class="p-4 bg-neutral-700 border border-primary rounded-full gap-2 flex" :key="item.id">
-            <v-btn v-if="item.selectable" :icon="mdiPlay" size="x-small" @click="build(item)"
-              :disabled="item.busy"></v-btn>
-            <v-btn v-if="item.selectable" :icon="mdiPlayBoxOutline" size="x-small" @click="pack(item)"
-              :disabled="item.busy"></v-btn>
-            <v-btn v-if="item.selectable && allowPush" :icon="mdiUploadBoxOutline" size="x-small" @click="push(item)"
-              :disabled="item.busy"></v-btn>
-            <v-btn v-if="item.selectable" :icon="mdiHexadecimal" size="x-small" @click="getLatestVersion(item)"
-              :disabled="item.busy"></v-btn>
-            <v-btn :icon="mdiApplicationOutline" size="x-small" @click="open(item)"></v-btn>
-            <v-btn v-if="item.kind === 'project'" :icon="mdiOpenInNew" size="x-small"
-              :href="`https://www.nuget.org/packages/${item.name}`" target="_blank"></v-btn>
-            <v-btn v-if="item.kind === 'project'" :icon="mdiLink" size="x-small"
-              @click="packageReferenceFilter = item.name"
-              v-tooltip="t('filter-by-value', { value: item.name })"></v-btn>
+    <div class="flex flex-col lg:flex-row items-stretch">
+      <v-data-table class="flex-1 min-w-0 self-stretch lg:self-start" :items="displayedItems" :headers="headers" :mobile="null" density="default"
+        mobile-breakpoint="md" :loading="busy" v-model="selected" show-select item-selectable="selectable" item-value="id">
+        <template v-slot:header.action="">
+          <div class="s-strip my-2">
+            <v-btn :icon="mdiPlay" size="x-small" @click="build()"></v-btn>
+            <v-btn :icon="mdiPlayBoxOutline" size="x-small" @click="pack()"></v-btn>
+            <v-btn v-if="allowPush" :icon="mdiUploadBoxOutline" size="x-small" @click="push()"></v-btn>
+            <v-btn :icon="mdiHexadecimal" size="x-small" @click="getLatestVersion()"></v-btn>
           </div>
-        </v-speed-dial>
-      </template>
-      <template v-slot:item.name="{ item }">
-        <div class="flex flex-col my-2">
+        </template>
+        <template v-slot:item.action="{ item }">
           <div class="flex flex-row items-center gap-2">
-            <div>{{ item.name }}</div>
-            <v-chip v-if="item.kind === 'group'" :prepend-icon="mdiLockOutline" size="x-small" color="primary"
-              variant="tonal" @click.stop="toggleIndividual(item.id)"
-              v-tooltip="`${t('lock-step-hint')}. ${t('lock-step-switch-hint')}`">{{ t("lock-step") }}</v-chip>
-            <v-chip v-if="item.kind === 'project' && !!item.packageGroupId" :prepend-icon="mdiLockOpenVariantOutline"
-              size="x-small" color="warning" variant="tonal" @click.stop="toggleIndividual(item.packageGroupId)"
-              v-tooltip="t('lock-step-individual-hint', { name: item.packageGroupName })">{{ t("lock-step-individual")
-              }}</v-chip>
-            <v-icon :icon="getIcon(item)" @click.stop="togglePackageReferences(item)" class="text-neutral-500"
-              v-tooltip="item.kind === 'group' ? t('packages') : t('package-references')" />
+            <!-- the menu opens beyond the log button, when there is one, so that the button remains reachable -->
+            <v-speed-dial location="right center" transition="fade-transition" class="s-strip" open-on-hover
+              :offset="item.log ? 48 : 8" :close-delay="item.log ? 300 : 100">
+              <template v-slot:activator="{ props: activatorProps }">
+                <v-btn v-bind="activatorProps" :icon="mdiDotsHorizontalCircleOutline"></v-btn>
+              </template>
+
+              <div class="p-4 bg-neutral-700 border border-primary rounded-full gap-2 flex" :key="item.id">
+                <v-btn v-if="item.selectable" :icon="mdiPlay" size="x-small" @click="build(item)"
+                  :disabled="item.busy"></v-btn>
+                <v-btn v-if="item.selectable" :icon="mdiPlayBoxOutline" size="x-small" @click="pack(item)"
+                  :disabled="item.busy"></v-btn>
+                <v-btn v-if="item.selectable && allowPush" :icon="mdiUploadBoxOutline" size="x-small" @click="push(item)"
+                  :disabled="item.busy"></v-btn>
+                <v-btn v-if="item.selectable" :icon="mdiHexadecimal" size="x-small" @click="getLatestVersion(item)"
+                  :disabled="item.busy"></v-btn>
+                <v-btn :icon="mdiApplicationOutline" size="x-small" @click="open(item)"></v-btn>
+                <v-btn v-if="item.kind === 'project'" :icon="mdiOpenInNew" size="x-small"
+                  :href="`https://www.nuget.org/packages/${item.name}`" target="_blank"></v-btn>
+                <v-btn v-if="item.kind === 'project'" :icon="mdiLink" size="x-small"
+                  @click="packageReferenceFilter = item.name"
+                  v-tooltip="t('filter-by-value', { value: item.name })"></v-btn>
+              </div>
+            </v-speed-dial>
+            <v-btn :icon="item.status === 'failed' ? mdiTextBoxRemoveOutline : mdiTextBoxOutline" size="x-small"
+              :variant="item.id === logProjectId ? 'tonal' : 'text'" :aria-label="t('show-log')"
+              :class="[item.log ? '' : 'invisible', item.status === 'failed' ? 'text-orange-400' : '']"
+              @click="toggleLog(item)" v-tooltip="t('show-log')"></v-btn>
           </div>
-          <div v-if="item.showPackageReferences && item.kind === 'group'" class="flex flex-col gap-2 mt-2">
-            <v-chip v-for="member in item.members" :key="member.id" density="compact" class="text-xs text-neutral-500"
-              :prepend-icon="mdiPackageVariantClosed" @click.stop
-              v-tooltip="t('release-tier', { tier: member.tier })">{{ `${member.tier} · ${member.name}@${member.version}`
-              }}</v-chip>
-          </div>
-          <div v-if="item.showPackageReferences && item.kind === 'project'" class="flex flex-col gap-2 mt-2">
-            <v-chip v-for="packageReference in item.packageReferences" :key="packageReference.name" density="compact"
-              class="text-xs text-neutral-500" @click.stop="packageReferenceFilter = packageReference.name"
-              v-tooltip="t('filter-by-value', { value: packageReference.name })">{{
-                `${packageReference.name}@${packageReference.version}` }}</v-chip>
-          </div>
-        </div>
-        <v-progress-linear v-if="item.busy" indeterminate />
-      </template>
-      <template v-slot:item.folder="{ item }">
-        <span class="text-neutral-600 hover:text-neutral-300">{{ item.folder }}</span>
-      </template>
-      <template v-slot:item.latestVersion="{ item }">
-        <div v-if="!!item.latestVersion" class="s-strip my-2 justify-end">
-          <v-icon v-if="item.latestVersion !== item.version" :icon="mdiNotEqualVariant" class="text-orange-400" />
-          <div :class="item.latestVersion !== item.version ? 'text-orange-400' : ''">{{ item.latestVersion }}</div>
-        </div>
-      </template>
-      <template v-slot:item.version="{ item }">
-        <form v-if="item.editingVersion" @submit.prevent="setVersion(item)" class="s-strip w-64 mt-2">
-          <v-text-field v-model="item.vnext" hide-details variant="solo-filled" density="compact"
-            @click.stop></v-text-field>
-          <v-btn :icon="mdiCheckCircleOutline" size="x-small" @click.stop="setVersion(item)"></v-btn>
-          <v-btn :icon="mdiCloseCircleOutline" size="x-small" @click.stop="cancelVersion(item)"></v-btn>
-        </form>
-        <span v-else-if="item.kind === 'group' && !item.version" class="cursor-pointer text-orange-400"
-          @click.stop="openVersion(item)" v-tooltip="t('mixed-versions')">{{ (item.versions ?? []).join(" | ") }}</span>
-        <span v-else-if="item.kind === 'project' && !!item.packageGroupId && item.sharesVersionFile"
-          class="text-medium-emphasis" v-tooltip="t('shared-version-file', { path: item.versionFilePath })">{{
-            item.version }}</span>
-        <span v-else class="cursor-pointer" @click.stop="openVersion(item)">{{ item.version }}</span>
-      </template>
-      <template v-slot:no-data>
-        <div class="flex flex-col items-center gap-3 py-4">
-          <span class="text-medium-emphasis">{{ t("no-results") }}</span>
-          <v-btn v-if="hasNonDefaultFilters" :prepend-icon="mdiFilterRemoveOutline" size="small" variant="outlined"
-            rounded color="secondary" @click="clearFilters">
-            {{ t("clear-filters") }}
-          </v-btn>
-        </div>
-      </template>
-      <template #expanded-row="{ columns, item }">
-        <tr>
-          <td :colspan="columns.length">
-            <div class="s-expand-container font-mono wrap-anywhere bg-neutral-900 text-neutral-300">
-              <pre class="whitespace-pre-wrap">{{ item.log }}</pre>
+        </template>
+        <template v-slot:item.name="{ item }">
+          <div class="flex flex-col my-2">
+            <div class="flex flex-row items-center gap-2">
+              <div>{{ item.name }}</div>
+              <v-chip v-if="item.kind === 'group'" :prepend-icon="mdiLockOutline" size="x-small" color="primary"
+                variant="tonal" @click.stop="toggleIndividual(item.id)"
+                v-tooltip="`${t('lock-step-hint')}. ${t('lock-step-switch-hint')}`">{{ t("lock-step") }}</v-chip>
+              <v-chip v-if="item.kind === 'project' && !!item.packageGroupId" :prepend-icon="mdiLockOpenVariantOutline"
+                size="x-small" color="warning" variant="tonal" @click.stop="toggleIndividual(item.packageGroupId)"
+                v-tooltip="t('lock-step-individual-hint', { name: item.packageGroupName })">{{ t("lock-step-individual")
+                }}</v-chip>
+              <v-icon :icon="getIcon(item)" @click.stop="togglePackageReferences(item)" class="text-neutral-500"
+                v-tooltip="item.kind === 'group' ? t('packages') : t('package-references')" />
             </div>
-          </td>
-        </tr>
-      </template>
-    </v-data-table>
+            <div class="text-neutral-600 hover:text-neutral-300 wrap-anywhere">{{ item.folder }}</div>
+            <div v-if="item.showPackageReferences && item.kind === 'group'" class="flex flex-col gap-2 mt-2">
+              <v-chip v-for="member in item.members" :key="member.id" density="compact" class="text-xs text-neutral-500"
+                :prepend-icon="mdiPackageVariantClosed" @click.stop
+                v-tooltip="t('release-tier', { tier: member.tier })">{{ `${member.tier} · ${member.name}@${member.version}`
+                }}</v-chip>
+            </div>
+            <div v-if="item.showPackageReferences && item.kind === 'project'" class="flex flex-col gap-2 mt-2">
+              <v-chip v-for="packageReference in item.packageReferences" :key="packageReference.name" density="compact"
+                class="text-xs text-neutral-500" @click.stop="packageReferenceFilter = packageReference.name"
+                v-tooltip="t('filter-by-value', { value: packageReference.name })">{{
+                  `${packageReference.name}@${packageReference.version}` }}</v-chip>
+            </div>
+          </div>
+          <v-progress-linear v-if="item.busy" indeterminate />
+        </template>
+        <template v-slot:item.version="{ item }">
+          <div class="grid grid-cols-[1fr_auto] items-center gap-x-2 my-2">
+            <span v-if="item.kind === 'group' && !item.version" class="text-orange-400"
+              v-tooltip="t('mixed-versions')">{{ (item.versions ?? []).join(" | ") }}</span>
+            <span v-else-if="isSharedVersion(item)" class="text-medium-emphasis"
+              v-tooltip="t('shared-version-file', { path: item.versionFilePath })">{{ item.version }}</span>
+            <span v-else>{{ item.version }}</span>
+            <div class="flex flex-row items-center">
+              <v-btn :icon="mdiPencilOutline" size="x-small" variant="text" :aria-label="t('edit-version')"
+                :class="isVersioned(item) && !isSharedVersion(item) ? '' : 'invisible'" @click="openVersion(item)"
+                v-tooltip="t('edit-version')"></v-btn>
+              <v-btn :icon="mdiContentCopy" size="x-small" variant="text" :aria-label="t('copy-version')"
+                :class="item.version ? '' : 'invisible'" @click="copyVersion(item)"
+                v-tooltip="t('copy-version')"></v-btn>
+            </div>
+            <div v-if="!!item.latestVersion" class="flex flex-row items-center justify-end gap-1 text-sm"
+              :class="item.latestVersion !== item.version ? 'text-orange-400' : 'text-neutral-500'"
+              v-tooltip="t('latest-version')">
+              <v-icon v-if="item.latestVersion !== item.version" :icon="mdiNotEqualVariant" size="small" />
+              <span>{{ item.latestVersion }}</span>
+            </div>
+          </div>
+        </template>
+        <template v-slot:no-data>
+          <div class="flex flex-col items-center gap-3 py-4">
+            <span class="text-medium-emphasis">{{ t("no-results") }}</span>
+            <v-btn v-if="hasNonDefaultFilters" :prepend-icon="mdiFilterRemoveOutline" size="small" variant="outlined"
+              rounded color="secondary" @click="clearFilters">
+              {{ t("clear-filters") }}
+            </v-btn>
+          </div>
+        </template>
+      </v-data-table>
+      <!-- on large screens the panel is taken out of the flow so that the table alone determines the height -->
+      <div v-if="logProject"
+        class="w-full lg:w-2/5 shrink-0 relative h-[calc(100vh-5rem)] lg:h-auto lg:min-h-80 border-0 lg:border-l border-solid border-neutral-700">
+        <div class="h-full lg:absolute lg:inset-0">
+          <div
+            class="h-full lg:h-[min(100%,calc(100vh-1rem))] lg:sticky lg:top-2 flex flex-col pt-4 pb-2">
+            <div class="flex flex-row items-center gap-2 px-4">
+              <v-icon v-if="logProject.status === 'failed'" :icon="mdiAlert" class="text-orange-400" />
+              <div class="font-semibold flex-1 min-w-0 truncate">{{ logProject.name }}</div>
+              <v-btn :icon="mdiClose" size="x-small" variant="text" :aria-label="t('close')" @click="closeLog"
+                v-tooltip="t('close')"></v-btn>
+            </div>
+            <v-progress-linear v-if="logProject.busy" indeterminate />
+            <div class="s-expand-container mb-0 border-x-0 rounded-none flex-1 min-h-0 overflow-auto font-mono wrap-anywhere bg-neutral-900 text-neutral-300">
+              <pre class="whitespace-pre-wrap">{{ logProject.log }}</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <v-dialog v-model="versionDialogOpen" max-width="420">
+      <v-card :title="t('edit-version')" :subtitle="versionProject?.name">
+        <form @submit.prevent="setVersion">
+          <v-card-text>
+            <v-text-field v-model="nextVersion" :label="t('version')" density="compact" variant="solo-filled" flat
+              hide-details autofocus :disabled="savingVersion" />
+          </v-card-text>
+          <v-card-actions>
+            <v-spacer />
+            <v-btn :text="t('cancel')" color="secondary" variant="text" :disabled="savingVersion"
+              @click="versionDialogOpen = false"></v-btn>
+            <v-btn :text="t('save')" type="submit" color="primary" variant="flat" :loading="savingVersion"
+              :disabled="!canSaveVersion"></v-btn>
+          </v-card-actions>
+        </form>
+      </v-card>
+    </v-dialog>
   </v-card>
 </template>
 
@@ -195,11 +225,9 @@ import { api } from '@/api';
 import {
   mdiAlert,
   mdiApplicationOutline,
-  mdiCheckCircleOutline,
-  mdiChevronDown,
-  mdiChevronUp,
-  mdiCloseCircleOutline,
+  mdiClose,
   mdiCogOutline,
+  mdiContentCopy,
   mdiDotsHorizontalCircleOutline,
   mdiFilterPlusOutline,
   mdiFilterRemoveOutline,
@@ -215,17 +243,22 @@ import {
   mdiNumericOff,
   mdiOpenInNew,
   mdiPackageVariantClosed,
+  mdiPencilOutline,
   mdiPlay,
   mdiPlayBoxOutline,
   mdiRefresh,
+  mdiTextBoxOutline,
+  mdiTextBoxRemoveOutline,
   mdiTextSearch,
   mdiUploadBoxOutline
 } from '@mdi/js';
 import type { PackageGroup, PackageOptions, PackageResult, PackageSource, PackageVersion, Project } from '@/packager';
 import { computed, nextTick, onMounted, ref, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { useSnackbarStore } from '@/stores/snackbar';
 
 const { t } = useI18n({ useScope: 'global' });
+const snackbarStore = useSnackbarStore();
 
 type ProjectType = "versioned" | "unversioned" | "all";
 type FilterKey = "packageReference";
@@ -235,7 +268,7 @@ const defaultProjectType: ProjectType = "versioned";
 const busy: Ref<boolean> = ref(false);
 const search: Ref<string | null> = ref('')
 const packageReferenceFilter: Ref<string | null> = ref('')
-const expanded: Ref<string[]> = ref([])
+const logProjectId: Ref<string | null> = ref(null)
 const allowPush: Ref<boolean> = ref(false)
 const projectType: Ref<ProjectType> = ref(defaultProjectType)
 const packageSources: Ref<PackageSource[]> = ref([]);
@@ -295,28 +328,18 @@ const headers: any[] = [
     }
   },
   {
-    cellProps: {
-      class: "whitespace-nowrap"
+    headerProps: {
+      class: "w-1"
     },
-    align: 'end',
+    cellProps: {
+      class: "whitespace-nowrap text-right"
+    },
     title: t("version"),
     value: "version",
   },
   {
     title: t("name"),
     value: "name",
-  },
-  {
-    title: t("folder"),
-    value: "folder"
-  },
-  {
-    cellProps: {
-      class: "whitespace-nowrap"
-    },
-    align: 'end',
-    title: t("latest-version"),
-    value: "latestVersion",
   },
 ];
 
@@ -416,6 +439,10 @@ const filteredProjects = computed(() => {
 const isVersioned = (project: Project) =>
   !!project.version || (project.versions ?? []).length > 0;
 
+// the version is declared in a file shared by the lock-step group, so it cannot be set for an individual package
+const isSharedVersion = (project: Project) =>
+  project.kind === "project" && !!project.packageGroupId && !!project.sharesVersionFile;
+
 const getPackageReferences = (project: Project) =>
   project.kind === "group"
     ? (project.members ?? []).flatMap(member => member.packageReferences ?? [])
@@ -426,9 +453,8 @@ const getResourcePath = (project: Project) =>
   `${project.kind === "group" ? "package-groups" : "projects"}/${project.id}`;
 
 const matchesSearch = (project: Project, match: string) =>
-  headers
-    .filter(header => typeof header.value === "string" && !!header.title)
-    .some(header => String((project as Record<string, unknown>)[header.value] ?? '').toLowerCase().includes(match));
+  [project.version, project.name, project.folder, project.latestVersion]
+    .some(value => (value ?? '').toLowerCase().includes(match));
 
 const displayedItems = computed(() => {
   const match = (search.value ?? '').trim().toLowerCase();
@@ -455,35 +481,16 @@ const togglePackageReferences = (project: Project) => {
   project.showPackageReferences = !project.showPackageReferences;
 }
 
-const collapse = (id: string) => {
-  const index = expanded.value.findIndex(item => item === id);
+// the log stays visible while a command is running for the project, even though the previous output has been cleared
+const logProject = computed(() =>
+  visibleProjects.value.find(project => project.id === logProjectId.value && (project.busy || !!project.log)));
 
-  if (index > -1) {
-    expanded.value.splice(index, 1);
-  }
+const closeLog = () => {
+  logProjectId.value = null;
 }
 
-const expand = (id: string) => {
-  const index = expanded.value.findIndex(item => item === id);
-
-  if (index === -1) {
-    expanded.value.push(id);
-  }
-}
-
-const toggleExpanded = (_: Event, { item }: { item: Project }) => {
-  if (!isVersioned(item) || !item.log) {
-    collapse(item.id)
-    return;
-  }
-
-  const index = expanded.value.findIndex(id => id === item.id);
-
-  if (index === -1) {
-    expanded.value.push(item.id);
-  } else {
-    expanded.value.splice(index, 1);
-  }
+const toggleLog = (project: Project) => {
+  logProjectId.value = logProjectId.value === project.id ? null : project.id;
 }
 
 const push = async (project?: Project) => {
@@ -517,7 +524,9 @@ const getLatestVersion = (project?: Project) => {
     try {
       item.log = ''
 
-      collapse(item.id)
+      if (logProjectId.value === item.id) {
+        closeLog();
+      }
 
       const result = await api.get<PackageVersion>(`${getResourcePath(item)}/package-version`, {
         params: { packageSourceName: packageOptions.value.packageSourceName }
@@ -538,8 +547,7 @@ const execute = async (command: string, project?: Project) => {
 
     try {
       item.log = ''
-
-      collapse(item.id)
+      item.status = ''
 
       const result = await api.patch<PackageResult>(`${getResourcePath(item)}/${command}`, packageOptions.value)
 
@@ -547,7 +555,6 @@ const execute = async (command: string, project?: Project) => {
 
       if (result.data.failed) {
         item.status = "failed"
-        expand(item.id)
       } else {
         item.status = "ok"
       }
@@ -562,28 +569,73 @@ const open = async (project: Project) => {
   await api.patch(`${getResourcePath(project)}/open`)
 }
 
-const setVersion = async (project: Project) => {
-  await api.patch(`${getResourcePath(project)}/property`, {
-    name: "version",
-    value: project.vnext
-  })
+const versionDialogOpen: Ref<boolean> = ref(false);
+const versionProject: Ref<Project | undefined> = ref();
+const nextVersion: Ref<string> = ref('');
+const savingVersion: Ref<boolean> = ref(false);
 
-  project.version = project.vnext;
-  project.editingVersion = false;
+const canSaveVersion = computed(() => {
+  const version = nextVersion.value.trim();
+
+  return !!version && version !== versionProject.value?.version;
+});
+
+const openVersion = (project: Project) => {
+  versionProject.value = project;
+  nextVersion.value = project.version || (project.versions ?? []).slice(-1)[0] || '';
+  versionDialogOpen.value = true;
+}
+
+const copyVersion = async (project: Project) => {
+  try {
+    await navigator.clipboard.writeText(project.version);
+
+    snackbarStore.open(t("version-copied", { version: project.version }));
+  } catch {
+    snackbarStore.open(t("version-copy-failed"));
+  }
+}
+
+const setVersion = async () => {
+  const project = versionProject.value;
+  const version = nextVersion.value.trim();
+
+  if (!project || !canSaveVersion.value || savingVersion.value) {
+    return;
+  }
+
+  savingVersion.value = true;
+
+  try {
+    await api.patch(`${getResourcePath(project)}/property`, {
+      name: "version",
+      value: version
+    })
+
+    applyVersion(project, version);
+
+    versionDialogOpen.value = false;
+  } finally {
+    savingVersion.value = false;
+  }
+}
+
+const applyVersion = (project: Project, version: string) => {
+  project.version = version;
 
   if (project.kind === "group") {
-    project.versions = [project.vnext];
-    (project.members ?? []).forEach(member => member.version = project.vnext);
+    project.versions = [version];
+    (project.members ?? []).forEach(member => member.version = version);
 
     projects.value
       .filter(item => item.kind === "project" && item.packageGroupId === project.id)
-      .forEach(item => item.version = project.vnext);
+      .forEach(item => item.version = version);
   } else if (project.packageGroupId) {
     // an individual release of a lock-step member leaves the group with mixed versions until the next group version is set
     const group = projects.value.find(item => item.kind === "group" && item.id === project.packageGroupId);
 
     if (group) {
-      (group.members ?? []).filter(member => member.id === project.id).forEach(member => member.version = project.vnext);
+      (group.members ?? []).filter(member => member.id === project.id).forEach(member => member.version = version);
 
       const versions = [...new Set((group.members ?? []).map(member => member.version))].sort();
 
@@ -591,15 +643,6 @@ const setVersion = async (project: Project) => {
       group.version = versions.length === 1 ? versions[0]! : '';
     }
   }
-}
-
-const openVersion = (project: Project) => {
-  project.vnext = project.version || (project.versions ?? []).slice(-1)[0] || '';
-  project.editingVersion = true;
-}
-
-const cancelVersion = (item: Project) => {
-  item.editingVersion = false;
 }
 
 const fetchPackageSources = async () => {
@@ -639,12 +682,12 @@ const refresh = async () => {
       packageReferences: [],
       kind: "group",
       selectable: true,
-      vnext: '',
-      editingVersion: false,
       busy: false,
       log: '',
       status: ''
     }));
+
+    closeLog();
 
     projects.value = [...groups, ...individual];
   }

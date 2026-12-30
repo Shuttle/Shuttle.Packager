@@ -85,8 +85,6 @@ export type Project = {
   folder: string;
   version: string;
   packageReferences: PackageReference[];
-  vnext: string;
-  editingVersion: boolean;
   selectable: boolean;
   busy: boolean;
   log: string;
